@@ -15,6 +15,8 @@
 - Q: How do users interact with the system — what is the delivery surface? → A: Web application — users upload V(n-1) and V(n) in the browser, review the marked-up drawing and change list interactively, and can download the report.
 - Q: May drawing content be sent to third-party external services during processing? → A: No — self-contained; all processing stays within the operator's own infrastructure.
 - Q: What downloadable formats must the change report support? → A: Human-readable only (marked-up drawing + readable change list); structured machine-readable export is out of scope for v1.
+- Q: What sheet complexity must the 2-minute comparison target (SC-006) cover? → A: Sheets with up to 10,000 drawing entities.
+- Q: How interactive must the web review screen be for v1? → A: Reviewers can filter the change list and highlights by change type (added / removed / modified); no persistent review state or user accounts in v1.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -203,6 +205,10 @@ identical to the report for the un-shifted pair.
 - **FR-016**: All processing of drawing content MUST occur within the system
   operator's own infrastructure; drawing content MUST NOT be transmitted to
   third-party external services.
+- **FR-017**: In the web review screen, users MUST be able to filter the
+  change list and the corresponding highlights by change type (added /
+  removed / modified). Persistent review state (marking changes as reviewed,
+  user accounts, saved sessions) is out of scope for v1.
 
 ### Key Entities
 
@@ -241,8 +247,8 @@ identical to the report for the un-shifted pair.
   entries appear in any report.
 - **SC-005**: Reviewers can locate any listed change on the marked-up
   drawing in under 30 seconds using the shared identifiers.
-- **SC-006**: A comparison of a typical single drawing sheet completes in
-  under 2 minutes end to end.
+- **SC-006**: A comparison of a single drawing sheet containing up to 10,000
+  drawing entities completes in under 2 minutes end to end.
 - **SC-007**: Running the same comparison twice on identical inputs yields
   identical change reports in 100% of trials.
 - **SC-008**: In evaluation with practicing architects/engineers, reviewers
