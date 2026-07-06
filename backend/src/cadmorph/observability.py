@@ -25,12 +25,19 @@ def configure_logging() -> None:
     if _CONFIGURED:
         return
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # basicConfig no-ops when the root logger already has handlers (e.g.
+    # under pytest); the root level must still be INFO for stage events to
+    # reach the stdout and job.log handlers
+    logging.getLogger().setLevel(logging.INFO)
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
             structlog.processors.JSONRenderer(sort_keys=True),
         ],
+        # stdlib factory (not PrintLogger) so per-job FileHandlers can
+        # capture the same JSON lines that go to stdout (R9: job.log)
+        logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
     )
     _CONFIGURED = True
@@ -39,6 +46,16 @@ def configure_logging() -> None:
 def stage_logger(comparison_id: str, stage: str) -> structlog.stdlib.BoundLogger:
     configure_logging()
     return structlog.get_logger().bind(comparison_id=comparison_id, stage=stage)
+
+
+def job_log_handler(path: str | Path, comparison_id: str) -> logging.Handler:
+    """Per-job log file (R9): captures exactly the JSON lines bound to this
+    comparison_id; unrelated traffic on the root logger is filtered out, so
+    every line in job.log is comparison_id-correlated by construction."""
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.addFilter(lambda record: comparison_id in record.getMessage())
+    return handler
 
 
 class MetricsRecorder:

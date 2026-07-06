@@ -24,8 +24,11 @@ from cadmorph.models import (
     DrawingGraph,
     EntityMatch,
     LabeledValue,
+    SimilarityTransform,
     displacement,
-    shape_signature,
+    shape_equivalent,
+    style_equivalent,
+    transform_point,
 )
 
 
@@ -38,14 +41,11 @@ class MatchOutcome:
     similarity_histogram: dict[str, int] = field(default_factory=dict)  # R9 signal
 
 
-def _dist(a: DrawingEntity, b: DrawingEntity) -> float:
-    # String-length-robust: text/dimension entities compare insertion
-    # origins, not bbox centers (a value edit changes the rendered width).
-    return displacement(a, b)
-
-
-def _iou(a: DrawingEntity, b: DrawingEntity) -> float:
+def _iou(a: DrawingEntity, b: DrawingEntity, transform: SimilarityTransform | None) -> float:
     ax0, ay0, ax1, ay1 = a.bbox
+    if transform is not None:
+        ax0, ay0 = transform_point((ax0, ay0), transform)
+        ax1, ay1 = transform_point((ax1, ay1), transform)
     bx0, by0, bx1, by1 = b.bbox
     iw = min(ax1, bx1) - max(ax0, bx0)
     ih = min(ay1, by1) - max(ay0, by0)
@@ -78,6 +78,7 @@ def match_entities(
     new: DrawingGraph,
     encoder: SiameseEncoder | None,
     config: ThresholdConfig = CALIBRATED,
+    transform: SimilarityTransform | None = None,
 ) -> MatchOutcome:
     diag = new.revision.sheet_diagonal
     eps = config.position_eps_rel * diag
@@ -85,6 +86,18 @@ def match_entities(
     outcome = MatchOutcome()
     taken_old: set[str] = set()
     taken_new: set[str] = set()
+
+    def _dist(a: DrawingEntity, b: DrawingEntity) -> float:
+        # String-length-robust AND registration-aware: old-revision points
+        # are mapped into the new frame before measuring (US3).
+        return displacement(a, b, transform)
+
+    # The hash fast path is an OPTIMIZATION gate only: signatures are
+    # translation-invariant, so it is valid for identity and pure-offset
+    # fits. Fitted offsets can carry float dust in scale (e.g.
+    # 0.9999999999999998), which routes them to the numeric path — correct
+    # there too, just slower.
+    hash_exact = transform is None or (transform.scale == 1.0 and transform.rotation == 0.0)
 
     def emit(old_e: DrawingEntity, new_e: DrawingEntity, tier: str, sim: float | None = None) -> None:
         similarity = None
@@ -102,16 +115,32 @@ def match_entities(
         )
         outcome.tier_counts[tier] = outcome.tier_counts.get(tier, 0) + 1
 
-    # ---- Tier 1: exact (identical content signature, same position ±ε) ----
-    new_by_sig: dict[str, list[DrawingEntity]] = {}
-    for e in new.entities:
-        new_by_sig.setdefault(e.geometry_signature, []).append(e)
-    tier1 = [
-        (_dist(old_e, new_e), old_e, new_e)
-        for old_e in old.entities
-        for new_e in new_by_sig.get(old_e.geometry_signature, [])
-        if _dist(old_e, new_e) <= eps
-    ]
+    # ---- Tier 1: exact (identical content at the registered position ±ε) ----
+    if hash_exact:
+        new_by_sig: dict[str, list[DrawingEntity]] = {}
+        for e in new.entities:
+            new_by_sig.setdefault(e.geometry_signature, []).append(e)
+        tier1 = [
+            (_dist(old_e, new_e), old_e, new_e)
+            for old_e in old.entities
+            for new_e in new_by_sig.get(old_e.geometry_signature, [])
+            if _dist(old_e, new_e) <= eps
+        ]
+    else:
+        # Scaled/rotated exports: same kind+text at the registered position,
+        # geometry and style equivalent modulo the transform -> unchanged.
+        new_by_key: dict[tuple[str, str | None], list[DrawingEntity]] = {}
+        for e in new.entities:
+            new_by_key.setdefault((e.kind, e.text_payload), []).append(e)
+        scale = transform.scale if transform else 1.0
+        tier1 = [
+            (_dist(old_e, new_e), old_e, new_e)
+            for old_e in old.entities
+            for new_e in new_by_key.get((old_e.kind, old_e.text_payload), [])
+            if _dist(old_e, new_e) <= eps
+            and shape_equivalent(old_e, new_e, transform, tol=eps)
+            and style_equivalent(old_e, new_e, scale)
+        ]
     for old_e, new_e in _greedy_one_to_one(tier1, taken_old, taken_new):
         emit(old_e, new_e, "exact")
 
@@ -131,9 +160,9 @@ def match_entities(
             elif old_e.kind in ("text", "dimension"):
                 if d <= tol2:
                     tier2.append((d, old_e, new_e))
-            elif shape_signature(old_e) == shape_signature(new_e) and d <= tol2:
+            elif shape_equivalent(old_e, new_e, transform, tol=eps) and d <= tol2:
                 tier2.append((d, old_e, new_e))  # same shape in place, style changed
-            elif _iou(old_e, new_e) >= 0.8:
+            elif _iou(old_e, new_e, transform) >= 0.8:
                 tier2.append((d, old_e, new_e))  # geometry edited in place
     for old_e, new_e in _greedy_one_to_one(tier2, taken_old, taken_new):
         emit(old_e, new_e, "attribute")
