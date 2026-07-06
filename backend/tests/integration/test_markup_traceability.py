@@ -116,7 +116,7 @@ def test_report_pdf_contains_grouped_summary_lines(client, finished):
     doc = fitz.open(stream=response.content, filetype="pdf")
     text = "".join(page.get_text() for page in doc)
     doc.close()
-    assert "CADMorph change report" in text
+    assert "CADMorph Change Detection Report" in text
     assert report["revisions"]["old"]["source_filename"] in text
     for delta in report["deltas"]:
         assert delta["delta_id"] in text  # every entry present, labeled (SC-005)
