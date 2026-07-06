@@ -312,7 +312,14 @@ def run_job(store: JobStore, comparison_id: str) -> None:
             write_markup(
                 directory / "upload_new.pdf", report, directory / "markup.pdf", job.page_index
             )
-            write_document(report, directory / "report.pdf")
+            write_document(
+                report,
+                directory / "report.pdf",
+                source_pdf_old=directory / "upload_old.pdf",
+                source_pdf_new=directory / "upload_new.pdf",
+                registration=registration,
+                page_index=job.page_index,
+            )
             (directory / "report.json").write_text(canonical_json(report), encoding="utf-8")
             log.info("report_written", outcome=report.outcome, deltas=len(deltas))
 

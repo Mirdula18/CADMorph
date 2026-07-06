@@ -45,3 +45,23 @@ class ThresholdConfig:
 # the identical-shape twin sits at 0.417 — displacement_rel=0.20 separates
 # them with margin on both sides.
 CALIBRATED = ThresholdConfig(similarity=0.30, displacement_rel=0.20)
+
+
+@dataclass(frozen=True)
+class SeverityConfig:
+    """Printable-report severity thresholds (report/severity.py).
+
+    Deterministic classification from measured change volume:
+        affected_area_pct >= area_high   OR total >= changes_high   -> High
+        affected_area_pct >= area_medium OR total >= changes_medium -> Medium
+        otherwise                                                   -> Low
+    Tune here, never inline in report code.
+    """
+
+    area_high: float = 15.0
+    changes_high: int = 50
+    area_medium: float = 5.0
+    changes_medium: int = 10
+
+
+SEVERITY = SeverityConfig()
