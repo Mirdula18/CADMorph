@@ -1,8 +1,8 @@
 # CADMorph
 
-**AI-based CAD drawing change detection — a vector-native, entity-level pipeline for tracking revisions across CAD-exported PDFs.**
+**AI-based CAD drawing change detection - a vector-native, entity-level pipeline for tracking revisions across CAD-exported PDFs.**
 
-CADMorph compares two versions of a CAD drawing (`V(n-1)` and `V(n)`) and produces a grounded, human-readable change report: every addition, removal, and modification is traced back to an exact entity in the source file — never inferred from pixels, never fabricated.
+CADMorph compares two versions of a CAD drawing (`V(n-1)` and `V(n)`) and produces a grounded, human-readable change report: every addition, removal, and modification is traced back to an exact entity in the source file - never inferred from pixels, never fabricated.
 
 ---
 
@@ -29,7 +29,7 @@ CADMorph compares two versions of a CAD drawing (`V(n-1)` and `V(n)`) and produc
 
 ## Why this exists
 
-Design and construction firms iterate on drawings continuously: a drawing is exported from AutoCAD as a PDF, revised against client feedback, and re-exported. Confirming exactly what changed between two revisions is today a manual, visual task — slow, and error-prone precisely when differences are subtle and scattered across a dense sheet.
+Design and construction firms iterate on drawings continuously: a drawing is exported from AutoCAD as a PDF, revised against client feedback, and re-exported. Confirming exactly what changed between two revisions is today a manual, visual task - slow, and error-prone precisely when differences are subtle and scattered across a dense sheet.
 
 Generic "number of changes" or "confidence percentage" metrics aren't useful to an architect or engineer. What's needed is a report that reads like a person wrote it: *"Wall shifted from 4 in to 5 in,"* not *"37 pixels changed, 62% confidence."*
 
@@ -37,7 +37,7 @@ Generic "number of changes" or "confidence percentage" metrics aren't useful to 
 
 **Work in vector space, not pixel space.**
 
-A CAD-exported PDF is not fundamentally an image — it's a container of exact vector geometry: lines, arcs, text, and dimensions, each with precise coordinates. Rasterizing that geometry and comparing pixels throws away perfect information and manufactures the exact alignment and noise problems that make classical computer-vision diffing brittle (export drift, anti-aliasing, misregistration).
+A CAD-exported PDF is not fundamentally an image - it's a container of exact vector geometry: lines, arcs, text, and dimensions, each with precise coordinates. Rasterizing that geometry and comparing pixels throws away perfect information and manufactures the exact alignment and noise problems that make classical computer-vision diffing brittle (export drift, anti-aliasing, misregistration).
 
 CADMorph parses and reasons over the vector entities directly. This turns three hard problems into tractable, near-exact ones:
 
@@ -122,7 +122,7 @@ Given identical input files, the entire pipeline -- including the two ML stages 
                          |   PDF input (V1, V2)    |
                          +------------+------------+
                                       |
-                    +-----------------+-----------------+
+                    +-----------------+------------------+
                     |        VECTOR-NATIVE PATH          |
                     |            (primary)               |
                     |                                    |
@@ -136,15 +136,15 @@ Given identical input files, the entire pipeline -- including the two ML stages 
                     |  learned Siamese + Hungarian)      |
                     +-----------------+------------------+
                                       |
-                    +-----------------+------------------+
+                    +-----------------+-------------------+
                     |      SHARED SEMANTIC + OUTPUT       |
-                    |                                      |
+                    |                                     |
                     |  Typed entity deltas                |
-                    |        |                             |
-                    |  Grounded template summarizer        |
-                    |        |                             |
-                    |  Web UI - markup.pdf - report.pdf    |
-                    +--------------------------------------+
+                    |        |                            |
+                    |  Grounded template summarizer       |
+                    |        |                            |
+                    |  Web UI - markup.pdf - report.pdf   |
+                    +-------------------------------------+
 
    (A raster fallback path -- feature 002 -- is designed to slot in behind
     the same shared layer via the ExtractionProvider interface; not built.)
@@ -205,7 +205,7 @@ CADMorph/
 **Prerequisites:** Python 3.11+, Node 20+.
 
 ```bash
-git clone <this-repo-url>
+git clone https://github.com/Mirdula18/CADMorph.git
 cd CADMorph
 
 # Backend -- the [ml] extra is required from the classification/matching
