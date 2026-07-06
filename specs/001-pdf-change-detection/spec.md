@@ -157,6 +157,7 @@ identical to the report for the un-shifted pair.
 
 - **FR-001**: System MUST accept two PDF files designated as the earlier
   revision V(n-1) and the later revision V(n) of a single drawing sheet.
+  DXF input is deferred to a later feature; this feature is PDF-only.
 - **FR-002**: System MUST verify that each input contains usable vector
   drawing content and MUST reject non-vector (e.g., scanned) or unreadable
   inputs with a message stating which file was rejected and why.

@@ -12,14 +12,22 @@ Start a comparison. `multipart/form-data`:
 
 | Part | Type | Required | Notes |
 |------|------|----------|-------|
-| file_old | file (.pdf/.dxf) | yes | V(n-1) |
-| file_new | file (.pdf/.dxf) | yes | V(n) |
+| file_old | file (.pdf) | yes | V(n-1) |
+| file_new | file (.pdf) | yes | V(n) |
 | page | int | no | page index for multi-page PDFs (default 0; echoed in result) |
 
 **202 Accepted** → `{ "comparison_id": "<uuid>" }`
 
 **400** (validation, synchronous) → error envelope (below) with code
 `missing_file`, `too_many_pages_requested`, or `unsupported_format`.
+`.dxf` (and any non-PDF) uploads are rejected with `unsupported_format`;
+DXF support is deferred to a later feature.
+
+**413** (oversized, synchronous) → error envelope with code
+`file_too_large`, naming the offending file. Per-file limit 50 MiB by
+default (`CADMORPH_MAX_UPLOAD_MB`); requests whose declared Content-Length
+exceeds two files' worth (+1 MiB form overhead) are refused before the
+body is buffered.
 
 ## GET /comparisons/{id}
 
@@ -66,7 +74,7 @@ CSV/JSON download endpoints exist. **200** `application/pdf`.
 ```json
 {
   "error": {
-    "code": "raster_or_empty | unreadable | alignment_failed | not_found | conflict | internal",
+    "code": "raster_or_empty | unreadable | alignment_failed | file_too_large | not_found | conflict | internal",
     "message": "human-readable, names the offending input where applicable",
     "comparison_id": "<uuid, when applicable>"
   }
