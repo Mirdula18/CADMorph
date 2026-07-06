@@ -2,6 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cadmorph.local/contracts/entity-delta.schema.json",
   "title": "EntityDelta",
+  "version": "1.1.0",
+  "$comment": "v1.1.0 (2026-07-05): added EntityState.label (nullable) — every emitter, including the feature 002 raster provider, must include this property key (value may be null when the source provides no label). v1.0.0: initial.",
   "description": "Contract between change detection and summarization/report layers. Feature 002 (raster fallback) must emit this same schema with provenance values of its own.",
   "type": "object",
   "required": ["delta_id", "change_type", "before", "after", "anchor_bbox"],
@@ -76,6 +78,10 @@
         "layer": { "type": ["string", "null"] },
         "style": { "type": ["object", "null"] },
         "text_payload": { "type": ["string", "null"] },
+        "label": {
+          "type": ["string", "null"],
+          "description": "Human-readable entity label read from the text layer (e.g. dimension name 'D14'); null when the source provides none. Never inferred (Constitution IV)."
+        },
         "dimension_value": {
           "type": ["string", "null"],
           "description": "Dimension text exactly as annotated in the source, unit string preserved; null = unavailable, MUST be reported as unavailable, never guessed (FR-009)"
