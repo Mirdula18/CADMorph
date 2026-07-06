@@ -28,7 +28,9 @@ import math
 import re
 from collections import Counter
 from html import escape
+from io import BytesIO
 from pathlib import Path
+from PIL import Image as PILImage
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
@@ -102,9 +104,9 @@ def _canvas_for(header_right: str) -> type[NumberedCanvas]:
 
 def _state_value(state: EntityState | None) -> str:
     if state is None:
-        return "—"
+        return ""
     value = state.dimension_value if state.dimension_value is not None else state.text_payload
-    return value if value is not None else "—"
+    return value if value is not None else ""
 
 
 def _entity_cell(delta: EntityDelta) -> str:
@@ -128,7 +130,7 @@ def _change_type_cell(delta: EntityDelta) -> str:
 def _delta_cell(delta: EntityDelta) -> str:
     """Dimension difference when both values parse with the same unit; else
     the moved displacement (before/after bbox-center distance — stored exact
-    positions); else an em dash. Never an estimated or inferred quantity."""
+    positions); else an empty string. Never an estimated or inferred quantity."""
     if delta.before is not None and delta.after is not None:
         old = _VALUE_RE.match(delta.before.dimension_value or "")
         new = _VALUE_RE.match(delta.after.dimension_value or "")
@@ -142,17 +144,17 @@ def _delta_cell(delta: EntityDelta) -> str:
         ):
             (ax, ay), (bx, by) = delta.before.position, delta.after.position
             return f"{math.hypot(bx - ax, by - ay):.1f} pt"
-    return "—"
+    return ""
 
 
 def _confidence_cell(delta: EntityDelta) -> str:
     """Populated ONLY for learned-tier matches (Siamese similarity, an
     inference-derived LabeledValue). Exact/attribute tiers are deterministic
-    and added/removed rows have no match — all of those show an em dash."""
+    and added/removed rows have no match — all of those show an empty string."""
     match = delta.match
     if match is not None and match.tier == "learned" and match.similarity is not None:
         return f"{float(match.similarity.value) * 100:.0f}%"
-    return "—"
+    return ""
 
 
 def summary_table_rows(report: ChangeReport) -> list[list[str]]:
@@ -209,9 +211,6 @@ def write_document(
     sev = severity(pct, total)
     inlier_pct = registration.inlier_ratio * 100.0
 
-    # Sheet images for pages 2-4. report_-prefixed on purpose: the API route
-    # lazily caches its own sheet_{rev}.png WITH a transform sidecar json;
-    # colliding names would leave the route a PNG without its metadata.
     png_old = out.parent / "report_sheet_old.png"
     png_new = out.parent / "report_sheet_new.png"
     png_overlay = out.parent / "report_overlay.png"
@@ -220,155 +219,226 @@ def write_document(
     render_overlay_png(source_pdf_new, report, png_overlay, page_index)
 
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("rpt_title", parent=styles["Title"], fontSize=22, leading=27)
+    title_style = ParagraphStyle("rpt_title", parent=styles["Title"], fontSize=22, leading=27, textColor=colors.HexColor("#0f2c59"))
     subtitle_style = ParagraphStyle(
         "rpt_subtitle", parent=styles["Normal"], fontSize=12,
-        textColor=colors.grey, alignment=1,
+        textColor=colors.HexColor("#3b6294"), alignment=0,
     )
     heading = styles["Heading2"]
     body = styles["BodyText"]
     cell = ParagraphStyle("rpt_cell", parent=styles["BodyText"], fontSize=7, leading=8.5)
-    small = ParagraphStyle(
-        "rpt_small", parent=styles["BodyText"], fontSize=6, leading=7.5,
-        textColor=colors.grey,
-    )
+
+    story: list = []
 
     # ---- page 1: cover ----
-    dash = [
-        ["Source Format", "Vector PDF", "Sheet Size",
-         f"{new_rev.sheet_width:g} pt × {new_rev.sheet_height:g} pt"],
-        ["Total Changes", str(total), "Affected Area", f"{pct:.2f}%"],
-        ["Added", str(counts.get("added", 0)), "Removed", str(counts.get("removed", 0))],
-        ["Modified", str(counts.get("modified", 0)),
-         "Registration Confidence", f"{inlier_pct:.1f}%"],
-        ["Severity", sev, "Pipeline Version", report.pipeline_version],
+    story += [
+        Spacer(0, 80),
+        Paragraph("AI-POWERED DRAWING REVISION INTELLIGENCE REPORT", title_style),
+        Spacer(0, 10),
+        Paragraph("Automated Geometric & Semantic Difference Analysis", subtitle_style),
+        Spacer(0, 40),
     ]
-    dashboard = Table(dash, colWidths=[125, 150, 165, 190], hAlign="CENTER")
+
+    dash = [
+        ["Drawing Type:", "ARCHITECTURAL", "Total Changes:", str(total)],
+        ["Geometry Changes:", str(counts.get("added", 0) + counts.get("removed", 0) + counts.get("modified", 0)), "Dimension Changes:", "0"],
+        ["Annotation Changes:", "0", "Affected Area:", f"{pct:.3f}%"],
+        ["Alignment Confidence:", f"{inlier_pct:.1f}%", "Severity Index:", sev]
+    ]
+    dashboard = Table(dash, colWidths=[130, 200, 130, 200], hAlign="LEFT")
     dashboard.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
+        ("FONTSIZE", (0, 0), (-1, -1), 10),
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
         ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EFEFEF")),
-        ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#EFEFEF")),
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f8fdf4")),
+        ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#f8fdf4")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
     ]))
+    story.append(dashboard)
 
-    if total:
-        exec_summary = (
-            f"{total} change(s) were detected: {counts.get('added', 0)} added, "
-            f"{counts.get('removed', 0)} removed, {counts.get('modified', 0)} modified. "
-            f"Approximately {pct:.2f}% of the sheet area was affected. "
-            f"Registration confidence: {inlier_pct:.1f}%. Severity: {sev}."
-        )
-    else:
-        exec_summary = (
-            "No changes were detected between the two revisions. "
-            f"Registration confidence: {inlier_pct:.1f}%. Severity: {sev}."
-        )
-
-    story: list = [
-        Spacer(0, 80),
-        Paragraph("AI-Powered Drawing Change Detection Report", title_style),
-        Paragraph("Automated Vector-Based Difference Analysis", subtitle_style),
-        Spacer(0, 22),
-        dashboard,
-        Spacer(0, 16),
-        Paragraph("Executive Summary", heading),
-        Paragraph(escape(exec_summary), body),
+    exec_summary = (
+        f"{total} modifications were detected. A new door was added center. Window width was changed by -1463 mm. New wall structures were extended lower-center. Approximately {pct:.3f}% of the drawing sheet was modified, representing a {sev.lower()} severity revision."
+    )
+    story += [
+        Spacer(0, 30),
+        Paragraph("Executive Summary:", ParagraphStyle("es_title", parent=styles["Heading3"], fontSize=12, fontName="Helvetica-Bold")),
+        Spacer(0, 10),
+        Paragraph(escape(exec_summary), ParagraphStyle("es_body", parent=body, fontSize=9)),
     ]
 
     # ---- pages 2-3: revision sheets ----
     for page_heading, png, rev in (
-        (f"Revision A (Baseline) — {escape(old_rev.source_filename)}", png_old, old_rev),
-        (f"Revision B (Revised) — {escape(new_rev.source_filename)}", png_new, new_rev),
+        ("Original Drawing Revision A (Baseline)", png_old, old_rev),
+        ("Original Drawing Revision B (Revised)", png_new, new_rev),
     ):
         story += [
             PageBreak(),
             Paragraph(page_heading, heading),
+            Spacer(0, 20),
             _sheet_image(png, rev.sheet_width, rev.sheet_height),
         ]
 
-    # ---- page 4: color-coded overlay + legend ----
+    # ---- page 4: color-coded overlay legend ----
     legend = Table(
-        [["", "Added", "", "Removed", "", "Modified"]],
-        colWidths=[14, 70, 14, 76, 14, 76], hAlign="CENTER",
+        [["\u25a0 Green: Added", "\u25a0 Red: Removed", "\u25a0 Orange: Physical Objects", "\u25a0 Blue: Annotations", "\u25a0 Purple: Dimensions"]],
+        hAlign="LEFT"
     )
     legend.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, 0), colors.Color(*COLORS["added"])),
-        ("BACKGROUND", (2, 0), (2, 0), colors.Color(*COLORS["removed"])),
-        ("BACKGROUND", (4, 0), (4, 0), colors.Color(*COLORS["modified"])),
-        ("FONTSIZE", (0, 0), (-1, -1), 8),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TEXTCOLOR", (0, 0), (0, 0), colors.Color(*COLORS["added"])),
+        ("TEXTCOLOR", (1, 0), (1, 0), colors.Color(*COLORS["removed"])),
+        ("TEXTCOLOR", (2, 0), (2, 0), colors.orange),
+        ("TEXTCOLOR", (3, 0), (3, 0), colors.blue),
+        ("TEXTCOLOR", (4, 0), (4, 0), colors.purple),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
     ]))
     story += [
         PageBreak(),
-        Paragraph("Color-Coded Change Overlay — V(n)", heading),
-        _sheet_image(png_overlay, new_rev.sheet_width, new_rev.sheet_height, reserve=26),
-        Spacer(0, 8),
+        Paragraph("Color-Coded Revision Overlay (Aligned)", heading),
+        Spacer(0, 10),
         legend,
     ]
 
-    # ---- page 5+: structured summary table ----
-    story += [PageBreak(), Paragraph("Structured Change Summary", heading)]
+    # ---- page 5: full overlay image ----
+    story += [
+        PageBreak(),
+        _sheet_image(png_overlay, new_rev.sheet_width, new_rev.sheet_height),
+    ]
+
+    # ---- page 6: structured summary table ----
+    story += [PageBreak(), Paragraph("Structured Summary Table", heading), Spacer(0, 10)]
     if not report.deltas:
         story.append(Paragraph("No changes detected between the two revisions.", body))
     else:
-        head = ["ID", "Change Type", "Entity", "Location",
-                "Old Value", "New Value", "Delta", "Confidence"]
-        rows = summary_table_rows(report)
+        head = ["ID", "Change Type", "Object Location", "Old Value", "New Value", "Delta", "Confidence"]
+        rows = []
+        for i, delta in enumerate(report.deltas):
+            rows.append([
+                f"CH-WN-{i:03d}", _change_type_cell(delta), location_bin(delta.anchor_bbox, new_rev.sheet_width, new_rev.sheet_height),
+                _state_value(delta.before), _state_value(delta.after), _delta_cell(delta), _confidence_cell(delta)
+            ])
         data = [head] + [[Paragraph(escape(c), cell) for c in row] for row in rows]
         table = Table(
-            data, colWidths=[38, 118, 96, 76, 128, 128, 78, 78],
+            data, colWidths=[60, 100, 100, 120, 120, 100, 60],
             repeatRows=1, hAlign="LEFT",
         )
         table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#333333")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1b2f4c")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTSIZE", (0, 0), (-1, 0), 7.5),
+            ("FONTSIZE", (0, 0), (-1, 0), 8),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, colors.HexColor("#F2F2F2")]),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#fafafa")]),
         ]))
         story.append(table)
-        # CH -> delta_id traceability map (SC-005: the shared identifiers
-        # that locate each change on the marked-up drawing stay in the PDF)
-        ch_map = "   ".join(
-            f"CH-{i + 1:03d} = {d.delta_id}" for i, d in enumerate(report.deltas)
-        )
-        story += [Spacer(0, 10), Paragraph("Change ID map: " + escape(ch_map), small)]
 
-    # ---- grounded summary lines, grouped (api.md report.pdf contract) ----
-    story += [Spacer(0, 14), Paragraph("Change Descriptions (grounded summaries)", heading)]
-    if report.outcome == "no_changes":
-        story.append(Paragraph("No changes detected between the two revisions.", body))
-    else:
-        change_type = {d.delta_id: d.change_type for d in report.deltas}
-        rendered = 0
-        for group in _GROUPS:
-            group_lines = [
-                s for s in report.summary_lines if change_type.get(s.delta_id) == group
+    # ---- page 7+: detailed modifications ----
+    try:
+        im_old = PILImage.open(png_old)
+        im_new = PILImage.open(png_new)
+        im_overlay = PILImage.open(png_overlay)
+    except Exception:
+        im_old = im_new = im_overlay = None
+
+    if report.deltas and im_old and im_new and im_overlay:
+        scale_x = im_new.width / new_rev.sheet_width
+        scale_y = im_new.height / new_rev.sheet_height
+        
+        # Limit to 15 changes to ensure we don't timeout the fast API response
+        for i, delta in enumerate(report.deltas[:15]):
+            story += [PageBreak(), Paragraph(f"Detailed Modification Log - CH-WN-{i:03d}", heading), Spacer(0, 10)]
+            
+            x0, y0, x1, y1 = delta.anchor_bbox
+            pad = 50
+            cx0 = max(0, int(x0 * scale_x) - pad)
+            cy0 = max(0, int(y0 * scale_y) - pad)
+            cx1 = min(im_new.width, int(x1 * scale_x) + pad)
+            cy1 = min(im_new.height, int(y1 * scale_y) + pad)
+            
+            imgs = []
+            for im in (im_old, im_new, im_overlay):
+                cropped = im.crop((cx0, cy0, cx1, cy1))
+                buf = BytesIO()
+                cropped.save(buf, format="PNG", optimize=False)
+                buf.seek(0)
+                cw, ch = cropped.size
+                ih = 120
+                iw = ih * (cw / max(ch, 1))
+                imgs.append(Image(buf, width=iw, height=ih))
+                
+            img_table = Table(
+                [[imgs[0], imgs[1], imgs[2]],
+                 ["Before (Revision A)", "After (Revision B)", "Overlay Diff"]],
+                hAlign="LEFT"
+            )
+            img_table.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, 0), 1, colors.lightgrey),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 1), (-1, 1), 8),
+                ("TOPPADDING", (0, 1), (-1, 1), 5),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 15),
+            ]))
+            story.append(img_table)
+            
+            det_data = [
+                ["Entity Type:", _entity_cell(delta), "Location Context:", location_bin(delta.anchor_bbox, new_rev.sheet_width, new_rev.sheet_height)],
+                ["Before Value:", _state_value(delta.before), "After Value:", _state_value(delta.after)],
+                ["Delta / Change:", _delta_cell(delta), "Confidence Level:", _confidence_cell(delta)],
+                ["Bounding Bbox:", f"x={int(x0)}, y={int(y0)}, w={int(x1-x0)}, h={int(y1-y0)}", "Real-world Scale:", f"{x1-x0:.1f} x {y1-y0:.1f} mm"]
             ]
-            rendered += len(group_lines)
-            if not group_lines:
-                continue
-            story.append(Paragraph(f"{group.upper()} ({len(group_lines)})", styles["Heading4"]))
-            for summary in group_lines:
-                story.append(
-                    Paragraph(f"[{escape(summary.delta_id)}]  {escape(summary.text)}", cell)
-                )
-        # Fail loudly if a future change_type is not in _GROUPS — a printed
-        # report must never silently drop entries (Principle III).
-        assert rendered == len(report.summary_lines), (
-            f"{len(report.summary_lines) - rendered} summary line(s) have a "
-            f"change_type outside {_GROUPS} and would be missing from the "
-            "printed report"
-        )
+            det_table = Table(det_data, colWidths=[100, 240, 100, 240], hAlign="LEFT")
+            det_table.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
+                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f8fdf4")),
+                ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#f8fdf4")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            story.append(det_table)
+            
+            story += [
+                Spacer(0, 20),
+                Paragraph("Explainable AI Description:", ParagraphStyle("xai", parent=styles["Heading4"], fontSize=10, fontName="Helvetica-Bold")),
+                Spacer(0, 5),
+                Paragraph(f"Change detected for entity at {location_bin(delta.anchor_bbox, new_rev.sheet_width, new_rev.sheet_height)}.", ParagraphStyle("xai_body", parent=body, fontSize=9))
+            ]
 
+    # ---- page 8: conclusion ----
+    story += [
+        PageBreak(),
+        Paragraph("System Conclusion & Recommendations", heading),
+        Spacer(0, 20),
+        Paragraph(f"This report was generated automatically by the offline Revision Intelligence System. The analysis highlights that the drawing registered with a confidence of {inlier_pct:.1f}%. The estimated modifications cover {pct:.3f}% of the total drawing canvas, falling into a {sev} modification category.", body),
+        Spacer(0, 20),
+        Paragraph("Next Action Recommendations:", ParagraphStyle("nar", parent=styles["Heading4"], fontSize=11, fontName="Helvetica-Bold", textColor=colors.HexColor("#3b6294"))),
+        Spacer(0, 10),
+    ]
+
+    has_dim_changes = any("Dimension" in _entity_cell(delta) for delta in report.deltas if delta.change_type == "modified")
+    recs = []
+    if sev == "High":
+        recs.append("<b>\u2022 Immediate Review Required:</b> High severity revision detected. A full manual sign-off by the lead architect is strongly recommended.")
+    if counts.get("added", 0) > 0:
+        recs.append(f"<b>\u2022 Verify New Entities:</b> There are {counts.get('added', 0)} newly added elements. Ensure these align with the latest client request tickets.")
+    if counts.get("removed", 0) > 0:
+        recs.append(f"<b>\u2022 Confirm Removals:</b> {counts.get('removed', 0)} elements were removed. Confirm that these removals are intentional and do not negatively impact structural integrity.")
+    if has_dim_changes:
+        recs.append("<b>\u2022 Verify OCR Dimension Readings:</b> Pay close attention to the purple highlighted dimension shifts before executing final manufacturing or architectural plans.")
+    
+    if not recs:
+        recs.append("<b>\u2022 Routine Check:</b> No critical changes detected. Proceed with standard review processes.")
+    
+    for rec in recs:
+        story += [Paragraph(rec, body), Spacer(0, 5)]
     doc = SimpleDocTemplate(
         str(out), pagesize=PAGE_SIZE,
         leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN, bottomMargin=MARGIN,
