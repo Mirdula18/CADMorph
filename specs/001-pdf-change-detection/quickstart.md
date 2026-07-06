@@ -9,7 +9,10 @@ detail lives in tasks.md; this file is the validation script.
 ## Prerequisites
 
 - Python 3.11+, Node 20+ (frontend build)
-- `pip install -e backend[dev]` and `npm install --prefix frontend`
+- `pip install -e backend[dev,ml]`, `pip install -e tools/synthgen`, and
+  `npm install --prefix frontend` (the `ml` extra is required — the API app
+  imports the classifier/matcher at startup; synthgen generates the
+  scenario fixtures below)
 - Pinned model weights present under `backend/models/` (hash-checked at load;
   see R11) — produced by the training tasks, or the released artifacts
 - No network access needed beyond localhost (verifies FR-016 posture)
@@ -47,9 +50,11 @@ python -m synthgen make-pair --preset floorplan --mutations dim-change,add,remov
 ## Scenario 3 — Alignment (US3, FR-003/004)
 
 ```bash
-python -m synthgen make-pair --preset floorplan --mutations none --export-offset 12mm --export-scale 1.02 --out data/gt/pair02
+python -m synthgen make-pair --preset floorplan --mutations none --export-offset 34,0 --export-scale 1.02 --out data/gt/pair02
 python -m synthgen make-pair --preset unrelated --out data/gt/pair03
 ```
+
+(`--export-offset` is `dx,dy` in PDF points; 34 pt ≈ 12 mm.)
 
 - `pair02` (offset/scale only): expect outcome `no_changes` — zero deltas.
 - `pair03` (unrelated sheets): expect outcome `declined`,
@@ -84,12 +89,13 @@ or image modules (import-linter rule); deltas with null values render
 ## Scenario 7 — Performance check (SC-006)
 
 ```bash
-python -m synthgen make-pair --preset dense --entities 10000 --out data/gt/pair-dense
 pytest backend/tests/integration/test_perf.py
 ```
 
-End-to-end comparison of the 10k-entity pair completes in < 120 s;
-`metrics.json` stage timings identify any regressing stage (R9).
+The test generates its own 10,000-entity pair (with mutations) and asserts
+the end-to-end comparison completes in < 120 s; `metrics.json` stage timings
+identify any regressing stage (R9). To eyeball the same pair in the web UI:
+`python -m synthgen make-pair --preset dense --entities 10000 --out data/gt/pair-dense`.
 
 ## Expected artifacts per run
 

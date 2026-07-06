@@ -191,11 +191,15 @@ threshold (R7) and the observability approach (R9).
   value change, entity add/remove, entity move (parameterized distance),
   text edit, style change, plus export-level offset/scale perturbations —
   exporting both revisions as vector PDFs together with an answer-key JSON
-  expressed in the `EntityDelta` schema.
-- **Rationale**: Constitution V demands known change sets; expressing answer
-  keys in the delta schema makes phase gates a direct set comparison
-  (precision/recall) with no adapter logic. Parameterized move distances are
-  what calibrate the R7 thresholds.
+  whose expected changes are an **ExpectedChange projection** of the delta
+  contract: EntityState-shaped before/after states, with `entity_id` and
+  `geometry_signature` omitted as unknowable before extraction (see
+  tools/synthgen/README.md for the format and scoring rule).
+- **Rationale**: Constitution V demands known change sets; EntityState-shaped
+  expected changes let phase gates score matcher output against the key with
+  one documented rule (change_type + kind + bbox-IoU + value equality) —
+  no per-test ad-hoc adapters. Parameterized move distances are what
+  calibrate the R7 thresholds.
 - **Alternatives considered**: Hand-labeled real revision pairs (no
   exhaustive answer key, high labeling cost; retained later as a small
   acceptance-check set, not the validation basis).

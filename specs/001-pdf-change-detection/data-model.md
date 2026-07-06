@@ -95,7 +95,7 @@ the `DrawingEntity`, never recomputed.
 | before | EntityState \| null | null iff added (FR-007) |
 | after | EntityState \| null | null iff removed (FR-007) |
 | match | EntityMatch \| null | provenance of the pairing decision |
-| anchor_bbox | [x0, y0, x1, y1] | where the highlight is drawn, in V(n) frame (V(n-1) frame for removed) |
+| anchor_bbox | [x0, y0, x1, y1] | where the highlight is drawn — always the V(n) display frame; a removed entity's V(n-1) bbox is mapped through the registration transform (its `before` state stays verbatim V(n-1) coordinates per FR-009) |
 
 **Validation**: `added → before is null ∧ after present`; `removed →
 after is null ∧ before present`; `modified → both present ∧
