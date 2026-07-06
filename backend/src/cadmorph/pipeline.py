@@ -9,7 +9,10 @@ with seeded RANSAC.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import os
 import shutil
 import uuid
 from collections import Counter
@@ -30,8 +33,10 @@ from cadmorph.extraction.validation import validate_input
 from cadmorph.graph.build import build_graph
 from cadmorph.match.cascade import match_entities
 from cadmorph.match.model import ENCODER_WEIGHTS, load_encoder
-from cadmorph.models import DrawingGraph, RegistrationResult, SimilarityTransform
-from cadmorph.observability import MetricsRecorder
+from cadmorph.models import DrawingGraph
+from cadmorph.observability import MetricsRecorder, job_log_handler, stage_logger
+from cadmorph.register.anchors import build_anchor_pairs
+from cadmorph.register.ransac import estimate_transform
 from cadmorph.report.document import write_document
 from cadmorph.report.markup import write_markup
 from cadmorph.summarize.render import render_summaries
@@ -43,6 +48,11 @@ JobState = Literal[
 
 TERMINAL_STATES: set[str] = {"done", "failed", "rejected", "declined"}
 DEFAULT_TTL_HOURS = 24
+
+
+def ttl_hours() -> float:
+    """Artifact retention window (T045); operator-tunable via env."""
+    return float(os.environ.get("CADMORPH_TTL_HOURS", DEFAULT_TTL_HOURS))
 
 
 class ComparisonJob(BaseModel):
@@ -79,7 +89,7 @@ class JobStore:
         job = ComparisonJob(
             comparison_id=comparison_id,
             created_at=now,
-            expires_at=now + timedelta(hours=DEFAULT_TTL_HOURS),
+            expires_at=now + timedelta(hours=ttl_hours()),
             page_index=page_index,
         )
         self.save(job)
@@ -105,14 +115,52 @@ class JobStore:
         self.save(job)
 
     def cleanup_expired(self) -> int:
+        """Remove data/{comparison_id} trees whose TTL has lapsed (T045).
+
+        Non-terminal jobs (pending/extracting/.../reporting) are NEVER swept,
+        regardless of age — a slow or backlogged run must not lose its data
+        mid-write. Directories without a readable job.json (crashed
+        mid-create, corrupt state file) can't reveal a state, so they are
+        removed only when the newest mtime across the directory and its
+        files is older than the TTL — one fresh artifact keeps the tree.
+        """
         removed = 0
         now = datetime.now(UTC)
+        ttl = timedelta(hours=ttl_hours())
         for job_dir in self.root.iterdir():
-            job = self.load(job_dir.name)
-            if job and job.expires_at < now:
+            if not job_dir.is_dir():
+                continue
+            try:
+                job = self.load(job_dir.name)
+            except Exception:  # unreadable job.json -> age by tree mtime
+                job = None
+            if job is not None:
+                if job.state not in TERMINAL_STATES:
+                    continue  # running jobs are untouchable at any age
+                expired = job.expires_at < now
+            else:
+                mtimes = [job_dir.stat().st_mtime,
+                          *(p.stat().st_mtime for p in job_dir.iterdir())]
+                newest = datetime.fromtimestamp(max(mtimes), tz=UTC)
+                expired = now - newest > ttl
+            if expired:
                 shutil.rmtree(job_dir, ignore_errors=True)
                 removed += 1
         return removed
+
+
+async def cleanup_loop(store: JobStore, interval_s: float = 3600.0) -> None:
+    """Recurring TTL sweep (T045), run for the app's lifetime via lifespan.
+
+    Sweeps immediately on startup (catches artifacts that expired while the
+    server was down), then every interval_s.
+    """
+    log = stage_logger("system", "cleanup")
+    while True:
+        removed = store.cleanup_expired()
+        if removed:
+            log.info("expired_artifacts_removed", removed=removed)
+        await asyncio.sleep(interval_s)
 
 
 @lru_cache(maxsize=1)
@@ -129,18 +177,6 @@ def pipeline_version() -> str:
     )
 
 
-def _identity_registration() -> RegistrationResult:
-    """US1 registration: uploads are perfectly aligned exports.
-    Replaced by anchor extraction + seeded RANSAC in T041 (US3)."""
-    return RegistrationResult(
-        transform=SimilarityTransform(tx=0.0, ty=0.0, scale=1.0, rotation=0.0),
-        inlier_ratio=1.0,
-        rms_residual_rel=0.0,
-        status="aligned",
-        anchors_used=0,
-    )
-
-
 def run_job(store: JobStore, comparison_id: str) -> None:
     """Execute available pipeline stages for one comparison."""
     job = store.load(comparison_id)
@@ -149,6 +185,8 @@ def run_job(store: JobStore, comparison_id: str) -> None:
     metrics = MetricsRecorder(comparison_id)
     directory = store.job_dir(comparison_id)
     names = json.loads((directory / "names.json").read_text(encoding="utf-8"))
+    log_handler = job_log_handler(directory / "job.log", comparison_id)
+    logging.getLogger().addHandler(log_handler)
     try:
         seed_all()  # Constitution IV: every run draws from fixed seeds
         job.state = "extracting"
@@ -195,19 +233,41 @@ def run_job(store: JobStore, comparison_id: str) -> None:
         job.state = "registering"
         store.save(job)
         with metrics.stage("register") as log:
-            registration = _identity_registration()
+            anchors = build_anchor_pairs(graphs["old"], graphs["new"])
+            registration = estimate_transform(anchors, graphs["new"].revision.sheet_diagonal)
             metrics.record(
                 "register",
                 inlier_ratio=registration.inlier_ratio,
                 rms_residual_rel=registration.rms_residual_rel,
                 anchors_used=registration.anchors_used,
+                status=registration.status,
             )
-            log.info("registered", status=registration.status)
+            log.info(
+                "registered",
+                status=registration.status,
+                anchors=registration.anchors_used,
+                inlier_ratio=registration.inlier_ratio,
+            )
+            if registration.status == "failed":
+                # FR-004: unalignable inputs are declined, never force-compared
+                store.finish(
+                    job,
+                    "declined",
+                    reason="alignment_failed",
+                    message=(
+                        f"'{names['old']}' and '{names['new']}' do not appear to "
+                        "be revisions of the same sheet (alignment failed)"
+                    ),
+                )
+                metrics.write(directory)
+                return
 
         job.state = "matching"
         store.save(job)
         with metrics.stage("match") as log:
-            outcome = match_entities(graphs["old"], graphs["new"], encoder)
+            outcome = match_entities(
+                graphs["old"], graphs["new"], encoder, transform=registration.transform
+            )
             metrics.record(
                 "match",
                 tier_counts=outcome.tier_counts,
@@ -222,7 +282,9 @@ def run_job(store: JobStore, comparison_id: str) -> None:
         job.state = "diffing"
         store.save(job)
         with metrics.stage("diff") as log:
-            deltas = compute_deltas(graphs["old"], graphs["new"], outcome)
+            deltas = compute_deltas(
+                graphs["old"], graphs["new"], outcome, transform=registration.transform
+            )
             by_type = dict(Counter(d.change_type for d in deltas))
             metrics.record("diff", **by_type)
             log.info("diffed", **by_type)
@@ -260,3 +322,5 @@ def run_job(store: JobStore, comparison_id: str) -> None:
         store.finish(job, "failed", reason="internal", message=str(exc))
     finally:
         metrics.write(directory)
+        logging.getLogger().removeHandler(log_handler)
+        log_handler.close()

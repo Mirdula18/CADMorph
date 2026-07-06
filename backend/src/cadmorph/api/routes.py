@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -11,6 +12,11 @@ from cadmorph.pipeline import JobStore, run_job
 from cadmorph.report.render import render_sheet, transform_header
 
 router = APIRouter()
+
+
+def max_upload_bytes() -> int:
+    """Per-file upload cap (T046, FR-016 hardening); env-tunable."""
+    return int(os.environ.get("CADMORPH_MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
 
 def _envelope(code: str, message: str, comparison_id: str | None = None) -> dict:
@@ -42,9 +48,26 @@ async def create_comparison(
                 ),
             )
 
+    limit = max_upload_bytes()
+    data_old = await file_old.read()
+    data_new = await file_new.read()
+    for name, data in (
+        (file_old.filename or "old.pdf", data_old),
+        (file_new.filename or "new.pdf", data_new),
+    ):
+        if len(data) > limit:
+            return JSONResponse(
+                status_code=413,
+                content=_envelope(
+                    "file_too_large",
+                    f"'{name}' is {len(data) / 1048576:.1f} MiB; "
+                    f"the per-file limit is {limit // 1048576} MiB",
+                ),
+            )
+
     job = store.create(
-        await file_old.read(), file_old.filename or "old.pdf",
-        await file_new.read(), file_new.filename or "new.pdf",
+        data_old, file_old.filename or "old.pdf",
+        data_new, file_new.filename or "new.pdf",
         page_index=page,
     )
     background.add_task(run_job, store, job.comparison_id)
