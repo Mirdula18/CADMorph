@@ -1,7 +1,9 @@
 """Automated input-rejection coverage for FR-002 (T013).
 
-raster-only PDF -> raster_or_empty; corrupt/encrypted -> unreadable;
-non-PDF upload -> unsupported_format. Every rejection names the offending file.
+mostly-blank PDF -> empty_page; full-page scan -> accepted by validation but
+rejected pending the raster pipeline (T011 stub, T028 not built yet);
+corrupt/encrypted -> unreadable; non-PDF upload -> unsupported_format.
+Every rejection names the offending file.
 """
 
 from __future__ import annotations
@@ -30,12 +32,29 @@ def _vector_pdf(path: Path) -> Path:
     return path
 
 
-def _raster_pdf(path: Path) -> Path:
+def _mostly_blank_pdf(path: Path) -> Path:
+    """A small, non-page-dominant image (~8% coverage) and nothing else —
+    below the image-coverage floor, so this is an empty_page case, not a
+    scan (T011: image coverage must DOMINATE the page to be a raster
+    candidate, not merely be present)."""
     doc = fitz.open()
     page = doc.new_page()
     pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 16, 16))
     pix.clear_with(128)
     page.insert_image(fitz.Rect(0, 0, 200, 200), stream=pix.tobytes("png"))
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _full_page_scan_pdf(path: Path) -> Path:
+    """A page-dominating embedded image and nothing else — a genuine scan
+    candidate (T011: image coverage >= floor)."""
+    doc = fitz.open()
+    page = doc.new_page()
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 16, 16))
+    pix.clear_with(128)
+    page.insert_image(page.rect, stream=pix.tobytes("png"))
     doc.save(path)
     doc.close()
     return path
@@ -74,14 +93,31 @@ def test_non_pdf_rejected_synchronously(client: TestClient, tmp_path: Path):
     assert "drawing.dxf" in body["message"]
 
 
-def test_raster_only_pdf_rejected(client: TestClient, tmp_path: Path):
-    raster = _raster_pdf(tmp_path / "scan.pdf")
+def test_mostly_blank_pdf_rejected_as_empty_page(client: TestClient, tmp_path: Path):
+    blank = _mostly_blank_pdf(tmp_path / "blank.pdf")
     vector = _vector_pdf(tmp_path / "ok.pdf")
-    response = _post(client, raster, vector)
+    response = _post(client, blank, vector)
     assert response.status_code == 202
     status = _final_status(client, response.json()["comparison_id"])
     assert status["state"] == "rejected"
-    assert status["reason"] == "raster_or_empty"
+    assert status["reason"] == "empty_page"
+    assert "blank.pdf" in status["message"]
+
+
+def test_full_page_scan_accepted_by_validation_but_pipeline_not_ready(
+    client: TestClient, tmp_path: Path
+):
+    """T011: validation now correctly classifies a full-page scan as
+    path="raster" (not rejected outright) — but T028's raster pipeline
+    doesn't exist yet, so pipeline.py's stub guard must reject the job
+    explicitly rather than silently extracting an empty vector graph."""
+    scan = _full_page_scan_pdf(tmp_path / "scan.pdf")
+    vector = _vector_pdf(tmp_path / "ok.pdf")
+    response = _post(client, scan, vector)
+    assert response.status_code == 202
+    status = _final_status(client, response.json()["comparison_id"])
+    assert status["state"] == "rejected"
+    assert status["reason"] == "raster_path_not_yet_supported"
     assert "scan.pdf" in status["message"]
 
 
@@ -93,7 +129,7 @@ def test_corrupt_pdf_rejected(client: TestClient, tmp_path: Path):
     assert response.status_code == 202
     status = _final_status(client, response.json()["comparison_id"])
     assert status["state"] == "rejected"
-    assert status["reason"] in ("unreadable", "raster_or_empty")
+    assert status["reason"] in ("unreadable", "empty_page")
     assert "broken.pdf" in status["message"]
 
 
