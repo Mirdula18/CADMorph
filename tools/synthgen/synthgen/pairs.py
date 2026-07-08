@@ -14,7 +14,7 @@ from synthgen.sheets import PAGE_H, PAGE_W, PRESETS, SynthEntity
 
 MUTATIONS = (
     "dim-change", "add", "remove", "move", "text-edit", "style", "twin",
-    "dim-grow", "dim-change-move",
+    "dim-grow", "dim-change-move", "redline",
 )
 
 
@@ -128,6 +128,20 @@ def _apply_mutations(
             v2.append(twin)
             record("removed", target, None)
             record("added", None, twin)
+        elif mutation == "redline":
+            # Freehand-markup fixture (spec edge case): a jagged multi-
+            # segment scribble that never existed as vector content —
+            # exactly what a reviewer's pen mark on a printed sheet is.
+            # Recorded as an ordinary "added" linework change; the raster
+            # pipeline recovers it like any other added entity.
+            pts = [(500.0, 460.0)]
+            for _ in range(5):
+                dx, dy = rng.uniform(-12, 12), rng.uniform(-12, 12)
+                px, py = pts[-1]
+                pts.append((px + dx, py + dy))
+            redline = SynthEntity("redline01", "path", points=pts, width=1.0, semantic="redline")
+            v2.append(redline)
+            record("added", None, redline)
         else:
             raise ValueError(f"unknown mutation {mutation!r}; known: {MUTATIONS}")
     return v2, expected
@@ -179,6 +193,9 @@ def _render(entities: list[SynthEntity], path: Path, offset: tuple[float, float]
             page.draw_rect(fitz.Rect(p0, p1), color=e.color, width=e.width)
         elif e.shape == "text":
             page.insert_text(t(e.pos), e.text, fontsize=e.fontsize * scale, color=e.color)
+        elif e.shape == "path":
+            for p0, p1 in zip(e.points, e.points[1:]):
+                page.draw_line(t(p0), t(p1), color=e.color, width=e.width)
     # Byte-determinism: same seed must yield identical files (Constitution IV),
     # so strip the timestamp metadata and random trailer /ID PyMuPDF adds.
     doc.set_metadata({})
