@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, model_serializer, model_validator
 
 from cadmorph.models import BBox, DrawingRevision, EntityKind, EntityMatch, LabeledValue
 
@@ -30,6 +30,35 @@ class EntityState(BaseModel):
     label: str | None = None
     dimension_value: str | None = None
     semantic_label: LabeledValue | None = None
+    # Raster fallback path (feature 002). Vector-path states leave these at
+    # their defaults: field_provenance empty (every field vector-exact by
+    # 001's construction), unreadable_fields empty, consolidated_from empty.
+    field_provenance: dict[str, LabeledValue] = {}
+    unreadable_fields: list[str] = []
+    consolidated_from: list[str] = []
+
+    @model_validator(mode="after")
+    def _unreadable_fields_not_populated(self) -> EntityState:
+        for name in self.unreadable_fields:
+            if getattr(self, name, None) is not None:
+                raise ValueError(
+                    f"field {name!r} cannot appear in unreadable_fields while populated"
+                )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_raster_defaults(self, handler: Any) -> dict[str, Any]:
+        """SC-009: vector-path deltas serialize byte-identically to 001
+        (data-model.md) — omit these additive fields when at their default
+        rather than emitting them as explicit empty dict/list."""
+        data = handler(self)
+        if not self.field_provenance:
+            data.pop("field_provenance", None)
+        if not self.unreadable_fields:
+            data.pop("unreadable_fields", None)
+        if not self.consolidated_from:
+            data.pop("consolidated_from", None)
+        return data
 
 
 class EntityDelta(BaseModel):
