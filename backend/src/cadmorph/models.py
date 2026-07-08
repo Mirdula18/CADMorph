@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import math
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
 
 Provenance = Literal["vector-exact", "inference"]
 EntityKind = Literal["linework", "text", "dimension", "symbol", "hatch"]
@@ -50,6 +50,17 @@ class PathSegment(BaseModel):
     points: list[Point]
 
 
+class RasterQuality(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    effective_dpi: float
+    sharpness: float
+    contrast: float
+    skew_degrees: float
+    gate: Literal["pass", "declined"]
+    decline_reason: str | None = None
+
+
 class DrawingRevision(BaseModel):
     revision_id: Literal["old", "new"]
     source_filename: str
@@ -59,6 +70,28 @@ class DrawingRevision(BaseModel):
     sheet_height: float
     sheet_diagonal: float
     content_hash: str
+    path: Literal["vector", "raster"] = "vector"
+    raster_quality: RasterQuality | None = None
+
+    @model_validator(mode="after")
+    def _raster_quality_matches_path(self) -> DrawingRevision:
+        if self.path == "raster" and self.raster_quality is None:
+            raise ValueError("path='raster' requires raster_quality")
+        if self.path == "vector" and self.raster_quality is not None:
+            raise ValueError("path='vector' must not carry raster_quality")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_raster_defaults(self, handler: Any) -> dict[str, Any]:
+        """SC-009: vector-path revisions serialize byte-identically to 001
+        (data-model.md) — omit these additive fields when at their default
+        rather than emitting them as explicit vector/null."""
+        data = handler(self)
+        if self.path == "vector":
+            data.pop("path", None)
+        if self.raster_quality is None:
+            data.pop("raster_quality", None)
+        return data
 
 
 class DrawingEntity(BaseModel):
@@ -78,6 +111,35 @@ class DrawingEntity(BaseModel):
     # so bbox-derived positions shift when the text length changes even if the
     # entity never moved; the origin is content-length-invariant.
     anchor: Point | None = None
+    # Raster fallback path (feature 002). Vector-path entities leave these at
+    # their defaults: field_provenance empty (every field is vector-exact by
+    # construction), unreadable_fields empty, consolidated_from empty.
+    field_provenance: dict[str, LabeledValue] = {}
+    unreadable_fields: list[str] = []
+    consolidated_from: list[str] = []
+
+    @model_validator(mode="after")
+    def _unreadable_fields_not_populated(self) -> DrawingEntity:
+        for name in self.unreadable_fields:
+            if getattr(self, name, None) is not None:
+                raise ValueError(
+                    f"field {name!r} cannot appear in unreadable_fields while populated"
+                )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_raster_defaults(self, handler: Any) -> dict[str, Any]:
+        """SC-009: vector-path entities serialize byte-identically to 001
+        (data-model.md) — omit these additive fields when at their default
+        rather than emitting them as explicit empty dict/list."""
+        data = handler(self)
+        if not self.field_provenance:
+            data.pop("field_provenance", None)
+        if not self.unreadable_fields:
+            data.pop("unreadable_fields", None)
+        if not self.consolidated_from:
+            data.pop("consolidated_from", None)
+        return data
 
     @property
     def position(self) -> Point:
@@ -213,6 +275,23 @@ class DrawingGraph(BaseModel):
     def _canonical_entity_order(self) -> DrawingGraph:
         self.entities.sort(key=lambda e: e.entity_id)
         self.edges.sort(key=lambda e: (e.source, e.target, e.kind))
+        return self
+
+    @model_validator(mode="after")
+    def _raster_entities_carry_provenance(self) -> DrawingGraph:
+        if self.revision.path != "raster":
+            return self
+        for entity in self.entities:
+            for field_name in ("kind", "text_payload", "dimension_value"):
+                if getattr(entity, field_name, None) is None:
+                    continue
+                labeled = entity.field_provenance.get(field_name)
+                if labeled is None or labeled.provenance != "inference":
+                    raise ValueError(
+                        f"raster revision entity {entity.entity_id!r} field "
+                        f"{field_name!r} is populated but lacks an inference "
+                        "field_provenance entry"
+                    )
         return self
 
 

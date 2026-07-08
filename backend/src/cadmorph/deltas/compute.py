@@ -42,6 +42,9 @@ def entity_state(e: DrawingEntity) -> EntityState:
         label=e.label,
         dimension_value=e.dimension_value,
         semantic_label=e.semantic_label,
+        field_provenance=e.field_provenance,
+        unreadable_fields=e.unreadable_fields,
+        consolidated_from=e.consolidated_from,
     )
 
 

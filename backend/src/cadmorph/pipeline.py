@@ -202,6 +202,21 @@ def run_job(store: JobStore, comparison_id: str) -> None:
                                  if result.message else None)
                     metrics.write(directory)
                     return
+                if result.path == "raster":
+                    # T011 stub: validation now correctly classifies scans
+                    # as path="raster", but the raster extraction pipeline
+                    # (T013-T028) doesn't exist yet. Falling through to the
+                    # vector provider here would silently extract an empty
+                    # DrawingGraph from a real scan (Constitution I) — stop
+                    # explicitly instead until T028 lands.
+                    log.info("raster_path_not_yet_supported", role=role)
+                    store.finish(
+                        job, "rejected", reason="raster_path_not_yet_supported",
+                        message=f"'{names[role]}' is a scanned/raster page; raster-path "
+                        "comparison is not yet implemented",
+                    )
+                    metrics.write(directory)
+                    return
                 log.info("input_valid", role=role, pages=result.page_count)
 
         graphs: dict[str, DrawingGraph] = {}

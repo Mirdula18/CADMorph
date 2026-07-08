@@ -65,3 +65,65 @@ class SeverityConfig:
 
 
 SEVERITY = SeverityConfig()
+
+
+@dataclass(frozen=True)
+class PathDecisionConfig:
+    """Usable-vector-content path decision (extraction/validation.py, T011).
+
+    PROVISIONAL (T011) pending final calibration with distributions
+    reviewed before locking (T029, data/fixtures/002/GATE.md Open Items
+    #1). image_coverage_floor_pct is the PRIMARY/decisive signal — the
+    only one of the three that survives GATE.md §2c's adversarial
+    elaborate_titleblock case (a decoration style that pushes both ink
+    coverage and vector object count into genuine-page range at once) —
+    and is separately flagged UNVALIDATED there: no real-world vector
+    export with a small legitimate embedded image has been sourced yet to
+    calibrate it. ink_coverage_floor_pct/object_count_floor are measured
+    and returned as diagnostics for T029's calibration harness only, not
+    independent reject gates (validation.py module docstring).
+    """
+
+    image_coverage_floor_pct: float
+    ink_coverage_floor_pct: float
+    object_count_floor: int
+
+
+# Measured against data/fixtures/002/GATE.md §2/§2b/§2c (n=100 genuine
+# vector pages; 6 decorative-scan variants incl. elaborate_titleblock).
+PATH_DECISION = PathDecisionConfig(
+    image_coverage_floor_pct=70.0,  # UNVALIDATED interim default, GATE.md §2c
+    ink_coverage_floor_pct=1.440,  # diagnostic only; genuine-corpus min (n=100), GATE.md §2
+    object_count_floor=15,  # diagnostic only; genuine-corpus min (n=100), GATE.md §2b
+)
+
+
+@dataclass(frozen=True)
+class QualityConfig:
+    """Raster scan-quality gate (raster/quality.py, T012).
+
+    PROVISIONAL (T012) pending final calibration against the FR-025
+    degradation grid (SC-002/003 attainment vs. each metric, floor set
+    where attainment collapses) with distributions reviewed before
+    locking (T029, research.md R1). The metric FORMULAS (not just these
+    floor values) were tuned against a measured DPI x profile x seed
+    calibration grid before landing here — see raster/quality.py's module
+    docstring for what was wrong with the literal research.md formulas
+    and what was measured instead.
+    """
+
+    effective_dpi_floor: float
+    sharpness_floor: float
+    contrast_floor: float
+    skew_floor_degrees: float
+
+
+# Measured via a DPI x profile x seed calibration grid (synthgen
+# office-scan/worn/harsh profiles) plus a forced large-rotation test
+# (15-20 degrees, independent of degrade profiles) for skew.
+QUALITY = QualityConfig(
+    effective_dpi_floor=150.0,  # research.md R1 example + T029's SC-001 "legible... >=150 DPI"
+    sharpness_floor=150.0,  # below measured legible-slice (150+ DPI office-scan/worn) min, 255.8
+    contrast_floor=12.0,  # below measured legible-slice min, 20.07 (std of denoised/resized image)
+    skew_floor_degrees=5.0,  # degrade-profile skew (1-3deg) reads ~0; severe skew reads exact magnitude
+)

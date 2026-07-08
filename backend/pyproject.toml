@@ -27,6 +27,16 @@ ml = [
     "torch>=2.3,<3",
     "torch-geometric>=2.5,<3",
 ]
+# Raster fallback path (feature 002) — kept out of core install like `ml`.
+# NOTE: deliberately NO `ultralytics` dependency — YOLOv11 is AGPL-3.0/
+# commercial-license only, incompatible with CADMorph's conveyance-into-
+# customer-infrastructure deployment model (research.md R4). Detector is a
+# permissively-licensed DETR-family model instead.
+raster = [
+    "opencv-python-headless>=4.9,<5",
+    "lightglue @ git+https://github.com/cvg/LightGlue.git",
+    "python-doctr[torch]>=0.9,<1",
+]
 dev = [
     "pytest>=8,<9",
     "httpx>=0.27,<1",
@@ -74,3 +84,13 @@ forbidden_modules = [
     "cadmorph.graph",
     "fitz",
 ]
+
+# Feature 002 (raster fallback), Constitution II: pixel-touching code is
+# quarantined in cadmorph.raster. Neither summarize (grounding) nor report
+# (which renders the FR-016 flags from field_provenance, never from pixels)
+# may import it.
+[[tool.importlinter.contracts]]
+name = "summarize and report never import the raster (pixel) package"
+type = "forbidden"
+source_modules = ["cadmorph.summarize", "cadmorph.report"]
+forbidden_modules = ["cadmorph.raster", "cv2"]
