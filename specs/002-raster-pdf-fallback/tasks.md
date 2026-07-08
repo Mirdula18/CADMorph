@@ -140,7 +140,7 @@ the known changes flagged; null pair yields "no changes"; 75 DPI declined.
 - [X] T016 [P] [US1] [D1b] BIT architecture in-repo (CNN backbone + token
       transformer + mask head, CPU-budget sizing per R10) in
       backend/src/cadmorph/raster/changemask.py
-- [ ] T017 [US1] [D1b; needs T007,T016] BIT training from scratch on fixture
+- [X] T017 [US1] [D1b; needs T007,T016] BIT training from scratch on fixture
       masks incl. null-pair negatives; training script + pinned weights in
       backend/src/cadmorph/raster/changemask_train.py
 - [ ] T018 [US1] [D3-GATE; needs T015,T017] Tiled deterministic inference
