@@ -300,6 +300,8 @@ def main():
     parser.add_argument("--fixtures-dir", type=str, default=None)
     parser.add_argument("--weights-dir", type=str, default=None)
     parser.add_argument("--seed", type=int, default=0)
+    # Quick test arguments
+    parser.add_argument("--quick-test", action="store_true", help="Use reduced dataset for quick test")
     args = parser.parse_args()
 
     from cadmorph.classify.model import models_dir
@@ -313,15 +315,26 @@ def main():
     pair_ids = [f"pair{i:03d}" for i in range(20, 23)]
     tags = ("dpi150_office-scan_rot0", "dpi150_worn_rot0")
 
+    if args.quick_test:
+        # Reduced dataset for quick test
+        train_pair_ids = [f"pair{i:03d}" for i in range(1, 6)]  # pairs 001-005
+        crops_per_sample = 2
+        batch_size = 2
+        print("RUNNING QUICK TEST WITH REDUCED DATASET")
+    else:
+        # Full dataset
+        train_pair_ids = [f"pair{i:03d}" for i in range(1, 16)]  # pairs 001-015
+        crops_per_sample = 4
+        batch_size = 4
+
     # Build held-out dataset for validation
     held_out_dataset = build_validation_dataset(
-        fixtures_dir, pair_ids, list(tags), seed=args.seed, crops_per_sample=4
+        fixtures_dir, pair_ids, list(tags), seed=args.seed, crops_per_sample=crops_per_sample
     )
 
-    # Training dataset (same as used in training_production_checkpoint: pair001-pair015)
-    train_pair_ids = [f"pair{i:03d}" for i in range(1, 16)]
+    # Training dataset
     train_dataset = build_validation_dataset(
-        fixtures_dir, train_pair_ids, list(tags), seed=args.seed, crops_per_sample=4
+        fixtures_dir, train_pair_ids, list(tags), seed=args.seed, crops_per_sample=crops_per_sample
     )
 
     print(f"Held-out set size: {len(held_out_dataset)} crops")
@@ -330,7 +343,7 @@ def main():
     # Train for 60 epochs
     print("\nTraining for 60 epochs...")
     model_60, losses_60 = train_validation_pass(
-        train_dataset, epochs=60, batch_size=4, seed=args.seed
+        train_dataset, epochs=60, batch_size=batch_size, seed=args.seed
     )
     error_60 = compute_localization_error(model_60, held_out_dataset)
     print(f"Localization error at epoch 60: {error_60:.6f}")
@@ -338,7 +351,7 @@ def main():
     # Train for 150 epochs
     print("\nTraining for 150 epochs...")
     model_150, losses_150 = train_validation_pass(
-        train_dataset, epochs=150, batch_size=4, seed=args.seed
+        train_dataset, epochs=150, batch_size=batch_size, seed=args.seed
     )
     error_150 = compute_localization_error(model_150, held_out_dataset)
     print(f"Localization error at epoch 150: {error_150:.6f}")
